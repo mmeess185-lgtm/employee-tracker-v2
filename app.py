@@ -220,6 +220,11 @@ tfoot td{background:var(--surface2);font-weight:600;border-top:1px solid var(--b
       <option value="soon">ID expiring soon (60d)</option>
       <option value="ok">ID valid</option>
     </select>
+    <select class="filter" id="filterPay" onchange="renderTable()">
+      <option value="">All payments</option>
+      <option value="paid">Paid this month</option>
+      <option value="unpaid">Not paid this month</option>
+    </select>
   </div>
   <div class="table-wrap">
     <table>
@@ -239,7 +244,8 @@ tfoot td{background:var(--surface2);font-weight:600;border-top:1px solid var(--b
           <th>Vac. status</th>
           <th onclick="sortBy('loanRemaining')">Loan remaining &#8597;</th>
           <th>Loan status</th>
-          <th style="width:84px"></th>
+          <th>Paid this month</th>
+          <th style="width:150px"></th>
         </tr>
       </thead>
       <tbody id="tableBody"></tbody>
@@ -455,6 +461,28 @@ tfoot td{background:var(--surface2);font-weight:600;border-top:1px solid var(--b
   </div>
 </div>
 
+<div class="overlay" id="payModal">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header">
+      <h2 id="payTitle">Monthly payments</h2>
+      <button class="btn btn-icon" onclick="closePay()">&#10005;</button>
+    </div>
+    <div class="section-sep">Record a payment</div>
+    <div class="form-grid">
+      <div class="fg"><label>For month *</label><input type="month" id="p_month"></div>
+      <div class="fg"><label>Amount paid (SAR) *</label><input type="number" id="p_amount" min="0" placeholder="e.g. 1600"></div>
+      <div class="fg"><label>Date paid</label><input type="date" id="p_date"></div>
+      <div class="fg"><label>Note</label><input id="p_note" placeholder="e.g. cash, bank transfer, bonus"></div>
+    </div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn btn-primary" id="paySaveBtn" onclick="addPayment()">+ Add payment</button>
+    </div>
+    <div class="stats" id="paySummary" style="margin-top:14px;margin-bottom:6px"></div>
+    <div class="section-sep">Payment history</div>
+    <div class="history-list" id="payList"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -505,19 +533,22 @@ function renderTable(){
   const fv=document.getElementById('filterVac').value;
   const fl=document.getElementById('filterLoan').value;
   const fi=document.getElementById('filterId').value;
+  const fp=document.getElementById('filterPay').value;
   let rows=[...employees];
+  if(fp==='paid')rows=rows.filter(e=>paidInMonth(e,thisMonth())>0);
+  if(fp==='unpaid')rows=rows.filter(e=>!(paidInMonth(e,thisMonth())>0));
   if(q)rows=rows.filter(e=>[e.name,e.empId,e.borderNo,e.employerName,e.phone].join(' ').toLowerCase().includes(q));
-  if(fv==='onvac')rows=rows.filter(e=>{const ds=daysDiff(e.nextVacStart),de=daysDiff(e.nextVacEnd);return ds<=0&&de>=0});
+  if(fv==='onvac')rows=rows.filter(e=>{if(!e.nextVacStart)return false;const ds=daysDiff(e.nextVacStart),de=daysDiff(e.nextVacEnd);return ds<=0&&de>=0});
   if(fv==='upcoming')rows=rows.filter(e=>{const ds=daysDiff(e.nextVacStart);return ds>0&&ds<=30});
   if(fv==='none')rows=rows.filter(e=>!e.nextVacStart);
   if(fl==='has')rows=rows.filter(e=>e.loanAmount>0&&e.loanRemaining>0);
   if(fl==='none')rows=rows.filter(e=>!e.loanAmount||e.loanAmount<=0);
   if(fi==='expired')rows=rows.filter(e=>e.idExpiry&&daysDiff(e.idExpiry)<0);
-  if(fi==='soon')rows=rows.filter(e=>{const ds=daysDiff(e.idExpiry);return ds>=0&&ds<=60});
+  if(fi==='soon')rows=rows.filter(e=>{const ds=daysDiff(e.idExpiry);return e.idExpiry&&ds>=0&&ds<=60});
   if(fi==='ok')rows=rows.filter(e=>e.idExpiry&&daysDiff(e.idExpiry)>60);
   rows.sort((a,b)=>{let av=a[sortField]||'',bv=b[sortField]||'';if(['loanAmount','loanRemaining','loanMonthly','currentSalary'].includes(sortField)){av=Number(av);bv=Number(bv)}return av>bv?sortDir:av<bv?-sortDir:0});
   const tbody=document.getElementById('tableBody');
-  if(!rows.length){tbody.innerHTML=`<tr><td colspan="15"><div class="state-box"><p>&#128100; No employees found</p><p class="sub">Add your first employee using the button above</p></div></td></tr>`;renderStats();return}
+  if(!rows.length){tbody.innerHTML=`<tr><td colspan="16"><div class="state-box"><p>&#128100; No employees found</p><p class="sub">Add your first employee using the button above</p></div></td></tr>`;renderStats();return}
   tbody.innerHTML=rows.map((e,i)=>{
     const vs=vacStatus(e),ls=loanStatus(e),is=idStatus(e),oi=employees.indexOf(e),yr=yearsFrom(e.joiningDate);
     return`<tr>
@@ -535,7 +566,9 @@ function renderTable(){
       <td><span class="badge ${vs.cls}">${vs.label}</span></td>
       <td style="font-size:12px">${e.loanRemaining>0?fmtSAR(e.loanRemaining):'—'}</td>
       <td><span class="badge ${ls.cls}">${ls.label}</span></td>
+      <td>${(()=>{const pm=paidInMonth(e,thisMonth());return pm>0?`<span class="badge badge-green">${fmtSAR(pm)}</span>`:`<span class="badge badge-amber">Not paid</span>`})()}</td>
       <td><div class="row-actions">
+        <button class="btn btn-icon" onclick="openPay(${oi})" title="Monthly payments">&#128181;</button>
         <button class="btn btn-icon" onclick="openDetail(${oi})">&#128065;</button>
         <button class="btn btn-icon" onclick="openReport(${oi})" title="Full report">&#128203;</button>
         <button class="btn btn-icon" onclick="openEdit(${oi})">&#9998;</button>
@@ -547,13 +580,13 @@ function renderTable(){
 }
 
 function renderStats(){
-  const onVac=employees.filter(e=>{const ds=daysDiff(e.nextVacStart),de=daysDiff(e.nextVacEnd);return ds<=0&&de>=0}).length;
+  const onVac=employees.filter(e=>{if(!e.nextVacStart)return false;const ds=daysDiff(e.nextVacStart),de=daysDiff(e.nextVacEnd);return ds<=0&&de>=0}).length;
   const upcoming=employees.filter(e=>{const ds=daysDiff(e.nextVacStart);return ds>0&&ds<=30}).length;
   const withLoan=employees.filter(e=>e.loanAmount>0&&e.loanRemaining>0).length;
   const totalLoan=employees.reduce((s,e)=>s+(Number(e.loanRemaining)||0),0);
   const totalSalary=employees.reduce((s,e)=>s+(Number(e.currentSalary)||0),0);
   const expiredId=employees.filter(e=>e.idExpiry&&daysDiff(e.idExpiry)<0).length;
-  const expiringId=employees.filter(e=>{const ds=daysDiff(e.idExpiry);return ds>=0&&ds<=60}).length;
+  const expiringId=employees.filter(e=>{const ds=daysDiff(e.idExpiry);return e.idExpiry&&ds>=0&&ds<=60}).length;
   document.getElementById('statsRow').innerHTML=`
     <div class="stat-card"><div class="lbl">Employees</div><div class="val">${employees.length}</div></div>
     <div class="stat-card"><div class="lbl">On vacation</div><div class="val">${onVac}</div></div>
@@ -563,6 +596,9 @@ function renderStats(){
     <div class="stat-card"><div class="lbl">Total monthly payroll</div><div class="val sm">SAR ${totalSalary.toLocaleString()}</div></div>
     <div class="stat-card" style="${expiredId>0?'border-color:var(--red);background:var(--red-bg)':''}"><div class="lbl">ID expired</div><div class="val" style="${expiredId>0?'color:var(--red)':''}">${expiredId}</div></div>
     <div class="stat-card" style="${expiringId>0?'border-color:var(--amber);background:var(--amber-bg)':''}"><div class="lbl">ID expiring 60d</div><div class="val" style="${expiringId>0?'color:var(--amber)':''}">${expiringId}</div></div>
+    ${(()=>{const m=thisMonth(),paid=employees.reduce((s,e)=>s+paidInMonth(e,m),0),unpaid=employees.filter(e=>!(paidInMonth(e,m)>0)).length;
+      return`<div class="stat-card"><div class="lbl">Paid in ${monthName(m)}</div><div class="val sm">SAR ${paid.toLocaleString()}</div></div>
+    <div class="stat-card" style="${unpaid>0?'border-color:var(--amber);background:var(--amber-bg)':''}"><div class="lbl">Not paid this month</div><div class="val" style="${unpaid>0?'color:var(--amber)':''}">${unpaid}</div></div>`})()}
   `;
 }
 
@@ -866,6 +902,16 @@ function renderReport(e){
       </div>
 
       <div class="report-section">
+        <h3>Monthly Payments</h3>
+        <table class="report-table">
+          <thead><tr><th>Month</th><th>Date paid</th><th>Note</th><th class="num">Amount</th></tr></thead>
+          <tbody>${(()=>{const ps=sortedPayments(e);if(!ps.length)return'<tr><td colspan="4" style="text-align:center;color:var(--text3)">No payments recorded</td></tr>';
+            const tot=ps.reduce((s,x)=>s+num(x.amount),0);
+            return ps.map(x=>`<tr><td>${monthName(x.month)}</td><td>${dFmt(x.date)}</td><td>${esc(x.note||'')}</td><td class="num">${fmtSAR(x.amount)}</td></tr>`).join('')+`<tr><td colspan="3"><b>Total paid</b></td><td class="num"><b>${fmtSAR(tot)}</b></td></tr>`})()}</tbody>
+        </table>
+      </div>
+
+      <div class="report-section">
         <h3>Loan Summary</h3>
         <div class="report-grid">
           <div class="report-field"><div class="rf-lbl">Loan amount</div><div class="rf-val">${e.loanAmount?fmtSAR(e.loanAmount):'No loan'}</div></div>
@@ -1081,6 +1127,59 @@ document.getElementById('hrModal').addEventListener('input',updateHRCalc);
 document.getElementById('hrModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeHR()});
 try{if(localStorage.getItem('et_tab')==='hr')switchTab('hr')}catch(e){}
 loadWareef();
+
+// ---------- Household monthly payments (stored on each worker as payments[]) ----------
+let payIdx=null;
+function thisMonth(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function monthName(m){if(!m)return'—';const [y,mo]=m.split('-');return new Date(+y,+mo-1,1).toLocaleDateString('en-GB',{month:'long',year:'numeric'})}
+function todayISO(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function paidInMonth(e,m){return(Array.isArray(e.payments)?e.payments:[]).filter(p=>p.month===m).reduce((s,p)=>s+num(p.amount),0)}
+function sortedPayments(e){return(Array.isArray(e.payments)?e.payments:[]).map((p,i)=>({...p,_i:i})).sort((a,b)=>(b.month+(b.date||'')).localeCompare(a.month+(a.date||'')))}
+function openPay(i){
+  payIdx=i;const e=employees[i];
+  document.getElementById('payTitle').textContent='Monthly payments — '+(e.name||'');
+  document.getElementById('p_month').value=thisMonth();
+  document.getElementById('p_amount').value=e.currentSalary||'';
+  document.getElementById('p_date').value=todayISO();
+  document.getElementById('p_note').value='';
+  renderPayList();
+  document.getElementById('payModal').classList.add('open');
+}
+function closePay(){document.getElementById('payModal').classList.remove('open');payIdx=null}
+function renderPayList(){
+  const e=employees[payIdx],ps=sortedPayments(e),y=String(new Date().getFullYear());
+  const total=ps.reduce((s,p)=>s+num(p.amount),0),yearTotal=ps.filter(p=>(p.month||'').startsWith(y)).reduce((s,p)=>s+num(p.amount),0);
+  document.getElementById('paySummary').innerHTML=`
+    <div class="stat-card"><div class="lbl">This month</div><div class="val sm">${fmtSAR(paidInMonth(e,thisMonth()))}</div></div>
+    <div class="stat-card"><div class="lbl">Paid in ${y}</div><div class="val sm">${fmtSAR(yearTotal)}</div></div>
+    <div class="stat-card"><div class="lbl">Total paid</div><div class="val sm">${fmtSAR(total)}</div></div>`;
+  document.getElementById('payList').innerHTML=ps.length
+    ?ps.map(p=>`<div class="history-row"><div><div class="h-main">${monthName(p.month)} — ${fmtSAR(p.amount)}</div><div class="h-sub">Paid ${dFmt(p.date)}${p.note?' · '+esc(p.note):''}</div></div><button class="btn btn-icon btn-xs" title="Delete" onclick="removePayment(${p._i})">&#10005;</button></div>`).join('')
+    :'<div class="history-empty">No payments recorded yet.</div>';
+}
+async function savePayments(list,msg){
+  const e=employees[payIdx];
+  const res=await fetch(`/api/employees/${e._id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({payments:list})});
+  if(!res.ok)throw new Error();
+  e.payments=list;renderPayList();renderTable();showToast(msg);
+}
+async function addPayment(){
+  if(payIdx===null)return;
+  const month=document.getElementById('p_month').value,amount=num(document.getElementById('p_amount').value);
+  if(!month||amount<=0){showToast('Enter the month and the amount paid',true);return}
+  const e=employees[payIdx],list=[...(Array.isArray(e.payments)?e.payments:[])];
+  if(paidInMonth(e,month)>0&&!confirm(`${monthName(month)} already has ${fmtSAR(paidInMonth(e,month))} recorded. Add another payment for the same month?`))return;
+  list.push({month,amount,date:document.getElementById('p_date').value,note:document.getElementById('p_note').value.trim()});
+  const btn=document.getElementById('paySaveBtn');btn.disabled=true;
+  try{await savePayments(list,'Payment recorded ✓');document.getElementById('p_note').value='';document.getElementById('p_date').value=todayISO()}catch(err){showToast('Save failed',true)}finally{btn.disabled=false}
+}
+async function removePayment(i){
+  const e=employees[payIdx],p=e.payments[i];
+  if(!confirm(`Delete the ${monthName(p.month)} payment of ${fmtSAR(p.amount)}?`))return;
+  const list=e.payments.filter((_,j)=>j!==i);
+  try{await savePayments(list,'Payment deleted')}catch(err){showToast('Delete failed',true)}
+}
+document.getElementById('payModal').addEventListener('click',ev=>{if(ev.target===ev.currentTarget)closePay()});
 
 function closeDetail(){document.getElementById('detailModal').classList.remove('open')}
 document.getElementById('formModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeModal()});
